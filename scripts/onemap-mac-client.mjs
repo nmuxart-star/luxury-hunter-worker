@@ -5,7 +5,7 @@ async function call(path,{token,body,timeoutMs}){
     headers:{authorization:`Bearer ${token}`,...(body?{'content-type':'application/json'}:{})},
     body:body?JSON.stringify(body):undefined,signal:AbortSignal.timeout(timeoutMs)});
   const json=await response.json().catch(()=>({}));
-  if(!response.ok)throw new Error(`Mac One Map HTTP ${response.status}: ${json.error||'error'}`);
+  if(!response.ok){const error=new Error(`Mac One Map HTTP ${response.status}: ${json.error||'error'}`);error.bridgeStatus=response.status;throw error;}
   return json;
 }
 

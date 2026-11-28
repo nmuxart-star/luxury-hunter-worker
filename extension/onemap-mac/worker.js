@@ -1,3 +1,4 @@
+importScripts('xianyu-diagnostics.js');
 const BASE='http://127.0.0.1:8210';
 let polling=false;
 
@@ -358,14 +359,28 @@ async function xianyuPrice(tabId,min,max,human=true){
     btn.click();return true;});
   return !!r;
 }
+async function xianyuDiagnosticFacts(tabId,phase,t0){
+  let facts={version:1};
+  if(tabId){
+    try{const [r]=await execMain({target:{tabId},world:'MAIN',func:lhXianyuPageFacts});facts={...facts,...r?.result};}catch{}
+    const tab=await chrome.tabs.get(tabId).catch(()=>null);
+    if(tab)facts.tabDiscarded=!!tab.discarded;
+  }
+  return {...facts,phase,elapsedMs:Date.now()-t0};
+}
 async function handleXianyu(job,token){
   let opened;
-  const reply=payload=>bridge(`/result/${job.id}`,token,'POST',{url:job.url,finalUrl:job.url,title:'',html:'',...payload});
+  const t0=Date.now();
+  const reply=async payload=>{
+    let body={};try{body=JSON.parse(payload.body||'{}');}catch{}
+    const failed=!body.text||body.hard||body.blocked||/FAIL_|RGV/.test(String(body.text).slice(0,3000));
+    const diagnostic=failed?await xianyuDiagnosticFacts(opened?.tabId,lhCrumb,t0):{version:1,phase:lhCrumb,elapsedMs:Date.now()-t0};
+    return bridge(`/result/${job.id}`,token,'POST',{url:job.url,finalUrl:job.url,title:'',html:'',...payload,body:JSON.stringify({...body,diagnostic})});
+  };
   try{
     crumb('hook');
     await hookXianyu();
     // Presupuesto de tiempo: los gestos humanos solo se hacen mientras la búsqueda va holgada (45 s); si no, al instante.
-    const t0=Date.now();
     const human=()=>Date.now()-t0<45_000;
     // Navegación variada: ~1 de cada 3 veces entra primero por la portada, mira un momento y luego busca.
     const viaHome=Math.random()<0.33;
@@ -393,7 +408,7 @@ async function handleXianyu(job,token){
     let list=await xianyuWaitNew(tabId,0,40_000);
     let tab=await chrome.tabs.get(tabId).catch(()=>null);
     if(!list||GOOFISH_BLOCK.test(tab?.url||'')){
-      const blocked=GOOFISH_BLOCK.test(tab?.url||'');
+      const blocked=GOOFISH_BLOCK.test(tab?.url||'')||await xianyuOverlay(tabId);
       const hard=await xianyuHardBlock(tabId);
       await reply({status:(blocked||hard)?403:502,finalUrl:tab?.url||job.url,title:tab?.title||'',
         body:JSON.stringify({blocked:(blocked||hard)?'risk':null,hard,login:/login|passport/i.test(tab?.url||''),text:null})});
@@ -428,7 +443,7 @@ async function handleXianyu(job,token){
     const risky=xianyuRiskText(text)||await xianyuOverlay(tabId);
     const hard=risky&&await xianyuHardBlock(tabId);
     if(!risky&&human())await xianyuLinger(tabId);
-    await reply({status:200,finalUrl:tab?.url||job.url,title:tab?.title||'',body:JSON.stringify({text,sorted,priced,hard})});
+    await reply({status:200,finalUrl:tab?.url||job.url,title:tab?.title||'',body:JSON.stringify({text,sorted,priced,hard,blocked:risky?'risk':null})});
     if(risky&&!hard){
       await handleCaptcha(tabId,t=>xianyuStillBlocked(tabId,t),'Xianyu');
     }
@@ -445,7 +460,7 @@ async function handle(job,token){
     // Una búsqueda nunca puede dejar la extensión colgada: a los 90 s se contesta con error y se sigue.
     const reply=payload=>bridge(`/result/${job.id}`,token,'POST',{url:job.url,finalUrl:job.url,title:'',html:'',...payload}).catch(()=>{});
     let timer;
-    const guard=new Promise(resolve=>{timer=setTimeout(()=>{reply({status:504,body:JSON.stringify({error:'La búsqueda se colgó en el paso: '+(lhCrumb||'?')})});resolve();},90_000);});
+    const guard=new Promise(resolve=>{timer=setTimeout(()=>{reply({status:504,body:JSON.stringify({error:'La búsqueda se colgó en el paso: '+(lhCrumb||'?'),diagnostic:{version:1,phase:lhCrumb,elapsedMs:90_000,timedOut:true}})});resolve();},90_000);});
     try{await Promise.race([handleXianyu(job,token),guard]);}finally{clearTimeout(timer);}
     return;
   }

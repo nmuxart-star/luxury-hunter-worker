@@ -8,6 +8,8 @@ import {refCandidates,refTable,refValue,priceFromRefs,combinePrices,decideFromNu
 import {compWeight,compStats,weightedQuantile} from '../scripts/vestiaire-bag-match.mjs';
 import {xianyuListingHasVerificationTag} from '../scripts/xianyu-verification.mjs';
 import {descTokens,descIndex,descScore,refSheetDoubt} from '../scripts/ref-retrieval.mjs';
+import {xianyuDiagnostic,xianyuDiagnosticMessage,xianyuTransportDiagnostic} from '../scripts/xianyu-diagnostics.mjs';
+import {noteMacVerification,macDemoteActive,expireMacDemote,demoteFromEnv} from '../scripts/xianyu-mac-demote.mjs';
 
 const ago=d=>new Date(Date.now()-d*86400e3).toISOString().slice(0,10);
 const ref=(id,price,{sold=false,likes=0,published=ago(10),size='Medium',material='Piel',color='Negro'}={})=>({id:String(id),url:`https://es.vestiairecollective.com/x-${id}.shtml`,photo:`https://img.example/${id}.jpg`,model:'Lady Dior',size,material,color,condition:'Muy buen estado',price_eur:price,sold,sold_price_eur:sold?price:null,likes,published});
@@ -344,11 +346,16 @@ function macHarness({mode='prefer',ready=true,reply,hold=0}){
   const store={};if(hold)store.xianyu_mac_hold={until:Date.now()+hold};
   const calls=[];
   const ctx=vm.createContext({Number,Math,Date,String,JSON,Promise,process:{env:{XIANYU_VIA_MAC:mode,ONEMAP_MAC_BRIDGE_TOKEN:'t'.repeat(40)}},
+    xianyuDiagnostic,xianyuDiagnosticMessage,xianyuTransportDiagnostic,
+    noteMacVerification,macDemoteActive,expireMacDemote,demoteFromEnv,
+    xianyuHardText:()=>false,xianyuNoteVerification:()=>{},xianyuStartHardBlock:async()=>{},
     getSetting:(k,f)=>k in store?store[k]:f,saveSetting:(k,v)=>{store[k]=v;},
     macOneMapReady:async()=>ready,macXianyuSearch:async(...a)=>{calls.push(a);if(reply instanceof Error)throw reply;return reply;},
     XIANYU_RISK_RE:/RGV587|punish/i,xianyuRiskIn:j=>/RGV587/.test(JSON.stringify(j||'')),xianyuAuthIn:j=>/SESSION_EXPIRED/.test(JSON.stringify(j||'')),
     parseXianyuSearchJson:j=>j.data.resultList});
   vm.runInContext(extract('const xianyuMacMode=','async function searchXianyuDirect('),ctx);
+  // Rate accounting belongs to the server database; this harness only exercises the Mac result path.
+  ctx.xianyuNoteVerification=()=>{};
   return {ctx,store,calls};
 }
 test('Xianyu en el Mac: una búsqueda buena devuelve los anuncios',async()=>{
@@ -385,6 +392,13 @@ test('Xianyu en el Mac: sin sesión en su Chrome → no se usa y se avisa',async
   const h=macHarness({reply:{finalUrl:'https://www.goofish.com/login',login:true,text:null}});
   const r=await h.ctx.xianyuTryMac('x',{});
   assert.equal(r.used,false);assert.equal(r.login,true);
+  assert.equal(r.diagnostic.kind,'session');assert.equal(h.store.xianyu_last_diagnostic.kind,'session');
+});
+test('Xianyu en el Mac: una respuesta ausente conserva fase y contadores para el aviso',async()=>{
+  const h=macHarness({reply:{text:null,diagnostic:{version:1,phase:'esperar resultados',hookPresent:true,requests:1,responses:0,pending:1}}});
+  const r=await h.ctx.xianyuTryMac('Grand Seiko',{});
+  assert.equal(r.res.noResponse,true);assert.equal(r.res.diagnostic.kind,'capture_missing');
+  assert.equal(h.store.xianyu_last_diagnostic.pending,1);
 });
 
 // REPARTO MAC / NUBE (XIANYU_VIA_MAC=split)

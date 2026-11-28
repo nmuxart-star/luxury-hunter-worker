@@ -11,6 +11,7 @@ import nodemailer from 'nodemailer';
 import {xianyuAccountFiles,availableXianyuAccounts,accountLabel,tryXianyuAccounts} from './scripts/xianyu-account-pool.mjs';
 import {extractXianyuTags,hasXianyuVerificationTag,xianyuListingHasVerificationTag} from './scripts/xianyu-verification.mjs';
 import {noteMacVerification,macDemoteActive,expireMacDemote,demoteFromEnv} from './scripts/xianyu-mac-demote.mjs';
+import {xianyuDiagnostic,xianyuDiagnosticMessage,xianyuTransportDiagnostic} from './scripts/xianyu-diagnostics.mjs';
 import {oneMapSearchUrl,parseOneMapAuctions,parseOneMapDetail,oneMapJsonCards} from './scripts/onemap-auctions.mjs';
 import {sameModelRows,sameMaterialRows,materialClass} from './scripts/vestiaire-model.mjs';
 import {compWeight,refAgeDays} from './scripts/vestiaire-bag-match.mjs';
@@ -1614,7 +1615,7 @@ function xianyuHardBlockLeftMs(){
   if(Number.isFinite(ignoreBefore)&&Number.isFinite(startedAt)&&startedAt<=ignoreBefore)return 0;
   return Math.max(0,(Number(st.until)||0)-Date.now());
 }
-async function xianyuStartHardBlock(where){
+async function xianyuStartHardBlock(where,diagnostic=null){
   xianyuNoteVerification('hard',where);
   const already=xianyuHardBlockLeftMs()>0;
   const until=Date.now()+XIANYU_HARD_BLOCK_MS;
@@ -1624,7 +1625,7 @@ async function xianyuStartHardBlock(where){
   console.log(warning);
   if(!already&&telegramConfigured()){
     const hasta=new Date(until).toLocaleTimeString('es-ES',{timeZone:'Europe/Madrid',hour:'2-digit',minute:'2-digit'});
-    const text=`🛑 Xianyu ha bloqueado tu red por «tráfico inusual» (${where==='mac'?'en el Chrome del Mac':'en el servidor'}).\n`+
+    const text=(diagnostic?xianyuDiagnosticMessage(diagnostic,{action:''})+'\n':'')+`🛑 Xianyu ha bloqueado tu red por «tráfico inusual» (${where==='mac'?'en el Chrome del Mac':'en el servidor'}).\n`+
       `No es un captcha que se pueda resolver: es un bloqueo por tiempo. El bot deja de buscar en Xianyu ${hours} h, hasta las ${hasta} (hora de Madrid), y se reanuda solo, con calma. No hace falta que hagas nada.`;
     await telegramSend(htmlEsc(text)).catch(e=>console.error('Aviso de bloqueo por Telegram falló:',e.message));
   }
@@ -2039,10 +2040,11 @@ function xianyuMacResultToSearch(r){
   let json=null;
   try{json=r.text?JSON.parse(r.text):null;}catch{}
   const url=String(r.finalUrl||'');
-  if(r.hard||xianyuHardText(r.text))return {risk:true,hard:true,mac:true};
-  if(r.blocked==='risk'||XIANYU_RISK_RE.test(url)||xianyuRiskIn(json))return {risk:true,mac:true};
-  if(r.login||/login|passport/i.test(url)||xianyuAuthIn(json))return {login:true,mac:true,where:'el Chrome del Mac no tiene la sesión de Xianyu abierta'};
-  if(!json)return {noResponse:true,mac:true,where:r.error||`${url} · "${r.title||''}"`};
+  const failure=(result,kind)=>({...result,diagnostic:xianyuDiagnostic(r,{kind})});
+  if(r.hard||xianyuHardText(r.text))return failure({risk:true,hard:true,mac:true},'network_block');
+  if(r.blocked==='risk'||XIANYU_RISK_RE.test(url)||xianyuRiskIn(json))return failure({risk:true,mac:true},'verification');
+  if(r.login||/login|passport/i.test(url)||xianyuAuthIn(json))return failure({login:true,mac:true,where:'Xianyu no reconoce la sesión de la búsqueda en Chrome'},'session');
+  if(!json)return failure({noResponse:true,mac:true});
   return {risk:false,mac:true,sorted:!!r.sorted,priced:!!r.priced,items:parseXianyuSearchJson(json),ret:json?.ret||null};
 }
 // ¿Se puede buscar ahora desde el Mac? Si sí, las pausas de la cuenta del
@@ -2063,11 +2065,12 @@ async function xianyuTryMac(keyword,{minCny,maxCny}){
   if(!await macOneMapReady(token).catch(()=>false))return {used:false,reason:'el Chrome del Mac no está conectado'};
   try{
     const res=xianyuMacResultToSearch(await macXianyuSearch(keyword,{minCny,maxCny},token));
+    if(res.diagnostic)saveSetting('xianyu_last_diagnostic',res.diagnostic);
     // Solo cuenta como «última IP usada» si el Mac contestó de verdad; un intento sin respuesta no debe retrasar la entrada de la nube.
     xianyuNoteIp('mac');
     try{saveSetting('xianyu_mac_cool',{until:0,fails:0});}catch{}
     if(res.risk&&res.hard){
-      await xianyuStartHardBlock('mac');
+      await xianyuStartHardBlock('mac',res.diagnostic);
       return {used:true,res};
     }
     if(res.risk){
@@ -2076,7 +2079,7 @@ async function xianyuTryMac(keyword,{minCny,maxCny}){
       saveSetting('xianyu_mac_hold',{until:Date.now()+Math.max(1,Number(process.env.XIANYU_MAC_HOLD_MIN||5))*60e3,at:new Date().toISOString()});
       return {used:true,res:{...res,macRisk:true}};
     }
-    if(res.login)return {used:false,reason:res.where,login:true};
+    if(res.login)return {used:false,reason:res.where,login:true,diagnostic:res.diagnostic};
     return {used:true,res};
   }catch(e){
     // El Mac no contestó (ventana dormida, extensión parada...): 5 min sin insistir, para no gastar turnos ni esperar 150 s cada vez.
@@ -2089,7 +2092,9 @@ async function xianyuTryMac(keyword,{minCny,maxCny}){
       saveSetting('xianyu_mac_cool',{until:Date.now()+mins*60e3,fails,at:new Date().toISOString()});
       console.log(`Xianyu: el Mac falló ${fails} vez/veces seguidas; descanso de ${mins} min.`);
     }catch{}
-    return {used:false,reason:`el Mac no respondió (${String(e.message||e).slice(0,80)})`};
+    const diagnostic=xianyuTransportDiagnostic(e);
+    saveSetting('xianyu_last_diagnostic',diagnostic);
+    return {used:false,reason:'el puente del Mac no respondió correctamente',diagnostic};
   }
 }
 const xianyuMacCoolLeftMs=()=>Math.max(0,(Number((getSetting('xianyu_mac_cool',null)||{}).until)||0)-Date.now());
@@ -2349,20 +2354,23 @@ async function searchXianyuDirect({queries,maxItems=30,minEur=null,maxEur=null,s
     const mac=cloudOnly?{used:false,reason:'reparto: turno de la nube',cloud:true}:await xianyuTryMac(keyword,{minCny,maxCny});
     if(!mac.used&&(mac.hold||xianyuMacMode()==='only'||route==='mac')){
       // En espera por una verificación en el Mac, o modo «solo Mac»: no se usa el servidor.
-      const warning=`Xianyu desde el Mac: ${mac.reason}.`;
-      perQuery.push({query:keyword,mac:true,skipped:mac.reason});
+      const warning=mac.diagnostic?xianyuDiagnosticMessage(mac.diagnostic,{query:keyword}):`Xianyu desde el Mac: ${mac.reason}.`;
+      if(mac.diagnostic)await reportHealthIssue('xianyu-mac-'+mac.diagnostic.kind,warning).catch(()=>{});
+      perQuery.push({query:keyword,mac:true,route:'mac',skipped:mac.reason,...(mac.diagnostic?{diagnostic:mac.diagnostic}:{})});
       console.log(warning);
       return {ok:true,state:'paused',warning,perQuery,kept};
     }
     if(!mac.used&&mac.reason!=='desactivado'&&!mac.cloud)console.log(`Xianyu: no se busca desde el Mac (${mac.reason}); se usa la cuenta desde el servidor.`);
     if(mac.used&&mac.res.hard){
       const warning=`Xianyu parado ${XIANYU_HARD_BLOCK_MS/3600e3} h por bloqueo de red («tráfico inusual»).`;
-      perQuery.push({query:keyword,mac:true,hardBlock:true});
+      perQuery.push({query:keyword,mac:true,route:'mac',hardBlock:true,diagnostic:mac.res.diagnostic});
       return {ok:true,state:'paused',warning,perQuery,kept};
     }
     if(mac.used&&mac.res.macRisk){
-      const warning='Xianyu ha pedido una verificación en tu Chrome del Mac: resuélvela tú en esa ventana (si no la ves, abre https://www.goofish.com/search?q=%E6%AC%A7%E7%B1%B3%E8%8C%83 en Chrome). Mientras tanto las búsquedas van por la nube.';
-      perQuery.push({query:keyword,mac:true,macRisk:true});
+      const diagnostic=mac.res.diagnostic;
+      if(diagnostic)saveSetting('xianyu_last_diagnostic',diagnostic);
+      const warning=xianyuDiagnosticMessage(diagnostic||xianyuDiagnostic({}, {kind:'verification'}),{query:keyword,action:'Completa tú la verificación en Chrome. Se respetan las pausas y la regla de paso a la nube; no se confirma un cambio inmediato.'});
+      perQuery.push({query:keyword,mac:true,route:'mac',macRisk:true,diagnostic});
       await reportHealthIssue('xianyu-mac-risk',warning).catch(()=>{});
       return {ok:true,state:'paused',warning,perQuery,kept};
     }
@@ -2399,14 +2407,14 @@ async function searchXianyuDirect({queries,maxItems=30,minEur=null,maxEur=null,s
       // Xianyu en esta ejecución y se avisa una sola vez (con detalle).
       xianyuPausedAt=Date.now();
       xianyuPauseCode=res.login?'login':'search';
-      xianyuPausedReason=res.login
-        ? 'Todas las cuentas de Xianyu necesitan renovar la sesión; Xianyu queda en pausa.'
-        : 'Xianyu no ha devuelto resultados de búsqueda; Xianyu queda en pausa en esta ejecución.';
-      console.log(`Xianyu direct: ${xianyuPausedReason} (${res.where||''})`);
+      const diagnostic=res.diagnostic||xianyuDiagnostic({}, {route:mac.used?'mac':'cloud',kind:res.login?'session':'unknown'});
+      saveSetting('xianyu_last_diagnostic',diagnostic);
+      xianyuPausedReason=xianyuDiagnosticMessage(diagnostic,{query:keyword});
+      console.log(xianyuPausedReason);
       // Señal para el workflow: al terminar, pedir a Nil un QR por Telegram.
       if(res.login){try{fs.writeFileSync(path.join(__dirname,'.xianyu-needs-login'),xianyuPausedReason);}catch{}}
-      await reportHealthIssue(res.login?'xianyu-login':'xianyu-search',xianyuPausedReason+' Las demás plataformas siguen funcionando con normalidad.').catch(()=>{});
-      perQuery.push({query:keyword,login:!!res.login,noResponse:!!res.noResponse,where:res.where||null,accountsExpired:failedLabels});
+      await reportHealthIssue(res.login?'xianyu-login':'xianyu-search',xianyuPausedReason).catch(()=>{});
+      perQuery.push({query:keyword,route:diagnostic.route,diagnostic,login:!!res.login,noResponse:!!res.noResponse,accountsExpired:failedLabels});
       break;
     }
     if(res.risk&&res.hard){
@@ -2441,7 +2449,7 @@ async function searchXianyuDirect({queries,maxItems=30,minEur=null,maxEur=null,s
     xianyuRiskStreakClear();
     xianyuRateGood();
     if(res.pages>1)xianyuMarkPage2();
-    perQuery.push({query:keyword,account:accountLabel(xianyuActiveAccount),accountsExpired:failedLabels,publicFallback,sortedNewest:res.sorted,priceFiltered:!!res.priced,pages:res.pages||1,...(band?{band}:{}),found:res.items.length,kept:localKept,rejected,...(res.items.length?{}:{ret:res.ret})});
+    perQuery.push({query:keyword,route:mac.used?'mac':'cloud',account:mac.used?'Chrome del Mac':accountLabel(xianyuActiveAccount),accountsExpired:failedLabels,publicFallback,sortedNewest:res.sorted,priceFiltered:!!res.priced,pages:res.pages||1,...(band?{band}:{}),found:res.items.length,kept:localKept,rejected,...(res.items.length?{}:{ret:res.ret})});
     // Pausa de persona entre búsquedas: las ráfagas son lo que dispara las verificaciones.
     await sleep(2500+Math.random()*2500);
   }
@@ -8216,7 +8224,7 @@ async function reportHealthIssue(key,message){
   const entry=state[key]||{first_at:now.toISOString(),count:0,last_sent_at:null};
   entry.count=Number(entry.count||0)+1;
   entry.last_seen_at=now.toISOString();
-  entry.message=String(message||'').slice(0,500);
+  entry.message=String(message||'').slice(0,1200);
   const cooldownMs=(HEALTH_ALERT_COOLDOWN_HOURS[key]??HEALTH_ALERT_COOLDOWN_HOURS.default)*3600*1000;
   const lastSent=Date.parse(entry.last_sent_at||'');
   const due=!Number.isFinite(lastSent)||now.getTime()-lastSent>=cooldownMs;
@@ -10671,7 +10679,7 @@ const server=http.createServer(async(req,res)=>{
       const st=xianyuRateState();
       const av=await xianyuAvailability().catch(e=>({ok:true,error:String(e.message||e)}));
       return json(res,200,{available:!!av.ok,unavailable_reason:av.reason||null,wait_min:av.waitMin||0,last_search_ago_sec:xianyuLastSearchAt()?Math.round((Date.now()-xianyuLastSearchAt())/1000):null,hard_block_min:Math.ceil(xianyuHardBlockLeftMs()/60e3),risk_pause_min:Math.ceil(xianyuRiskPauseLeftMs()/60e3),
-        rate:xianyuRateLevel(),rate_events:(st.events||[]).slice(-10),ip_route:getSetting('xianyu_ip_route',null),mac_demote:getSetting('xianyu_mac_demote',null),yield_factor:taskYieldFactors()});
+        rate:xianyuRateLevel(),rate_events:(st.events||[]).slice(-10),ip_route:getSetting('xianyu_ip_route',null),mac_demote:getSetting('xianyu_mac_demote',null),last_diagnostic:getSetting('xianyu_last_diagnostic',null),yield_factor:taskYieldFactors()});
     }
     const tr=u.pathname.match(/^\/api\/tasks\/(\d+)\/run$/);
     if(tr&&req.method==='POST'){

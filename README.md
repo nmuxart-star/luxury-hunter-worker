@@ -1,5 +1,11 @@
 # Luxury Hunter v1.4.3
 
+## Diagnósticos de Xianyu
+
+Los avisos de fallo incluyen la vía (Mac o nube), la consulta y los datos disponibles de la fase de búsqueda. La extensión Mac 0.9.2 registra únicamente contadores de peticiones/respuestas, errores de red/lectura, HTTP observado y presencia del capturador o de una verificación visible. No añade consultas a Xianyu. El HTTP de Xianyu se distingue del HTTP del puente local.
+
+La ausencia de respuesta no se presenta como cero anuncios ni como sesión caducada. Si no se conoce la causa interna, el aviso lo indica. La extensión antigua sigue siendo compatible, pero el aviso advertirá que no aportó diagnóstico detallado. Después de actualizar los archivos de una extensión descomprimida, hay que recargarla en Chrome. El último fallo se guarda en `last_diagnostic` de `GET /api/xianyu/status` y cada intento conserva la vía y su diagnóstico en el estado persistente. No se guardan cuerpos HTTP, cookies, claves ni URLs de verificación en estos diagnósticos.
+
 ## Yahoo Auctions Japan: Mac primero, ReefAPI de reserva
 
 Al activar «Japón» en una tarea, Luxury Hunter consulta las subastas de Yahoo Auctions en One Map, ordenadas por finalización. Lee la puja actual, número de pujas y tiempo restante, y analiza hasta 8 fichas por ejecución (`ONEMAP_DETAIL_LIMIT`). Cuando el Mac está despierto y Chrome con la extensión responde, usa esa búsqueda local. Si el Mac no está disponible o una consulta local falla, usa la búsqueda de ReefAPI para esa consulta. La reserva de ReefAPI solo lee resultados de búsqueda; no consume créditos en fichas detalladas. El bot no presenta pujas.
