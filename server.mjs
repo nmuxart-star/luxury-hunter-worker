@@ -424,7 +424,7 @@ function saveEconomics(value){
 function roundMoney(n){ return Math.round((Number(n)+Number.EPSILON)*100)/100; }
 // Relojes (arancel propio): palabras genéricas de reloj en cada idioma y las
 // marcas/modelos que se buscan. Los bolsos de estas marcas no las llevan.
-const WATCH_ITEM_RE=/腕時計|ウォッチ|手表|腕表|機械表|机械表|시계|\bwristwatch|\bwatch\b|クロノグラフ|chronograph|speedmaster|seamaster|スピードマスター|シーマスター|超霸|海马表|스피드마스터|rolex|ロレックス|劳力士|롤렉스|tudor|チューダー|チュードル|帝舵|튜더|grand seiko|グランドセイコー|冠蓝狮|그랜드세이코|santos de cartier|cartier (santos|tank|ballon|panth)|tag heuer|タグホイヤー|泰格豪雅|태그호이어|サントス|タンク(フランセーズ|マスト|ソロ)|山度士|坦克|蓝气球|오메가|オメガ|欧米茄/i;
+const WATCH_ITEM_RE=/腕時計|ウォッチ|手表|腕表|機械表|机械表|시계|\bwristwatch|\bwatch\b|クロノグラフ|chronograph|speedmaster|seamaster|スピードマスター|シーマスター|超霸|海马表|스피드마스터|rolex|ロレックス|劳力士|롤렉스|tudor|チューダー|チュードル|帝舵|튜더|grand seiko|グランドセイコー|冠蓝狮|그랜드세이코|santos de cartier|cartier (santos|tank|ballon|panth)|tag heuer|タグホイヤー|泰格豪雅|태그호이어|サントス|タンク(フランセーズ|マスト|ソロ)|山度士|坦克|蓝气球|오메가|オメガ|欧米茄|积家|積家|ジャガー・?ルクルト|レベルソ|宇舶|ウブロ|真力时|真力時|ゼニス|宝格丽|寶格麗|ブルガリ|伯爵|ピアジェ|萧邦|蕭邦|ショパール|\bj12\b|reverso|hublot|zenith|bulgari|bvlgari|piaget|chopard/i;
 function importEconomics(item, settings=getEconomics()){
   const product=finiteOr(item?.price_eur,0);
   const rawSource=String(item?.source||'').toLowerCase();
@@ -2332,7 +2332,9 @@ async function searchXianyuDirect({queries,maxItems=30,minEur=null,maxEur=null,s
     const n=Number(turns[all[0]])||0;
     turns[all[0]]=(n+1)%1000;
     saveSetting('xianyu_query_turn',turns);
-    if(n%2)all=[all[1],all[0],...all.slice(2)];
+    // Con 2 consultas se turnan las dos; con más (relojes: 4-6 modelos por tarea) se recorren todas, una por pasada.
+    const k=n%Math.min(all.length,8);
+    if(k)all=[...all.slice(k),...all.slice(0,k)];
   }
   // Página 2: solo si la tarea lo pide, el ritmo no está bajado por verificaciones y no se ha llegado al tope diario.
   const page2Allowed=!!morePages&&xianyuPage2Room();
@@ -7430,7 +7432,7 @@ function importCostLines(x){
 // Relojes: se venden en Chrono24 como particular (CHRONO24_COMMISSION_PCT,
 // 6,5 % por defecto); los bolsos en Vestiaire (VESTIAIRE_COMMISSION_PCT, 20 %).
 // Igual que scripts/github-run-schedule.mjs (WATCH_TASK_RE).
-const WATCH_TASK_RE=/speedmaster|seamaster|rolex|tudor|grand seiko|\bseiko\b|cartier (santos|tank|ballon|panth)|\biwc\b|jaeger|breitling|patek|audemars|panerai|tag heuer|\bheuer\b|\breloj|\bwatch/i;
+const WATCH_TASK_RE=/speedmaster|seamaster|\bomega\b|rolex|tudor|grand seiko|\bseiko\b|cartier (santos|tank|ballon|panth)|\biwc\b|jaeger|breitling|patek|audemars|panerai|tag heuer|\bheuer\b|hublot|zenith|bulgari|bvlgari|\bj12\b|piaget|chopard|vacheron|longines|\breloj|\bwatch/i;
 function isWatchTask(name){return WATCH_TASK_RE.test(String(name||''));}
 function resalePlatform(taskName){
   return isWatchTask(taskName)

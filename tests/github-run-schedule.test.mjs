@@ -49,7 +49,7 @@ test('watches never take the place of bags: bags first, at most one watch per ru
 });
 
 test('watch task names are recognised, bag names are not',()=>{
-  for(const n of ['Omega Speedmaster','Rolex Datejust','Tudor Black Bay','Grand Seiko SBGA','Cartier Santos','Reloj radar'])assert.equal(isWatchTaskName(n),true,n);
+  for(const n of ['Omega Speedmaster','Rolex Datejust','Tudor Black Bay','Grand Seiko SBGA','Cartier Santos','Reloj radar','Omega De Ville y Constellation','Jaeger-LeCoultre Reverso y Master','Chanel J12','Hublot Classic Fusion y Big Bang','Bulgari Diagono y Bvlgari Bvlgari','Zenith El Primero y Chronomaster','Piaget y Chopard'])assert.equal(isWatchTaskName(n),true,n);
   for(const n of ['Lady Dior','Chanel Classic Flap','Radar oportunidades','Celine Triomphe','Saint Laurent Loulou Puffer','Hermes Evelyne'])assert.equal(isWatchTaskName(n),false,n);
 });
 
