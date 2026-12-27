@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Luxury Hunter Mac local",
-  "version": "0.10.0",
+  "version": "0.10.1",
   "description": "Consulta subastas de One Map, busca en Vestiaire y en Xianyu, envía a Luxury Hunter Inbox el anuncio de la pestaña abierta y analiza al momento las fichas de Xianyu (precio de compra y de venta).",
   "minimum_chrome_version": "116",
   "permissions": [
@@ -26,8 +26,15 @@
   },
   "content_scripts": [
     {
-      "matches": ["https://www.goofish.com/*"],
-      "js": ["page-extractor.js", "panel.js"],
+      "matches": [
+        "https://*.goofish.com/*",
+        "https://*.2.taobao.com/*",
+        "https://*.xianyu.com/*"
+      ],
+      "js": [
+        "page-extractor.js",
+        "panel.js"
+      ],
       "run_at": "document_idle"
     }
   ],

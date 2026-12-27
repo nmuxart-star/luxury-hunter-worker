@@ -561,7 +561,7 @@ async function inboxCall(path,data){
 }
 chrome.runtime.onMessage.addListener((message,sender,sendResponse)=>{
   if(!message||!['lh-quick','lh-save','lh-batch'].includes(message.type))return false;
-  if(!/^https:\/\/www\.goofish\.com\//.test(sender?.url||sender?.tab?.url||''))return false;
+  if(!/^https:\/\/([a-z0-9-]+\.)*(goofish\.com|2\.taobao\.com|xianyu\.com)\//.test(sender?.url||sender?.tab?.url||''))return false;
   if(message.type==='lh-batch'){
     const items=(Array.isArray(message.items)?message.items:[]).slice(0,80).map(i=>({url:i.url,title:i.title,price:i.price,currency:i.currency||'CNY'}));
     inboxCall('/api/manual/quick-batch',{items}).then(result=>sendResponse({ok:true,result})).catch(error=>sendResponse({ok:false,error:String(error?.message||error)}));
