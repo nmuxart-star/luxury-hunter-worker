@@ -544,6 +544,32 @@ async function sendTabToInbox(tab){
 }
 chrome.action.onClicked.addListener(tab=>{void sendTabToInbox(tab);});
 
+// ── Panel de análisis rápido en las fichas de Xianyu (panel.js) ─────────────
+// El panel pide el análisis aquí (el service worker tiene permiso para hablar con la app local);
+// la app calcula con tus fichas de Vestiaire/Chrono24 y los costes de importación del bot.
+async function inboxCall(path,data){
+  const {bridgeToken}=await chrome.storage.local.get('bridgeToken');
+  if(!bridgeToken)throw new Error('Falta la clave del puente: ábrela en las opciones de la extensión.');
+  let response;
+  try{
+    response=await fetch(`${INBOX}${path}`,{method:'POST',headers:{'content-type':'application/json',authorization:`Bearer ${bridgeToken}`},body:JSON.stringify(data)});
+  }catch{throw new Error('La app Luxury Hunter Inbox no está abierta. Ábrela y vuelve a pulsar.');}
+  const body=await response.json().catch(()=>({}));
+  if(response.status===404)throw new Error('La app Luxury Hunter Inbox es una versión antigua: ciérrala y ábrela de nuevo.');
+  if(!response.ok)throw new Error(body.error||`La app respondió ${response.status}.`);
+  return body;
+}
+chrome.runtime.onMessage.addListener((message,sender,sendResponse)=>{
+  if(!message||!['lh-quick','lh-save'].includes(message.type))return false;
+  if(!/^https:\/\/www\.goofish\.com\//.test(sender?.url||sender?.tab?.url||''))return false;
+  const data=message.data||{};
+  const payload={url:data.url,title:data.title,description:data.description,price:data.price,currency:data.currency||'CNY',images:data.images||[]};
+  inboxCall(message.type==='lh-quick'?'/api/manual/quick':'/api/manual/quick-save',payload)
+    .then(result=>sendResponse({ok:true,result}))
+    .catch(error=>sendResponse({ok:false,error:String(error?.message||error)}));
+  return true;
+});
+
 chrome.runtime.onInstalled.addListener(()=>{void hookXianyu();});
 chrome.runtime.onInstalled.addListener(start);
 chrome.runtime.onStartup.addListener(start);
