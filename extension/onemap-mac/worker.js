@@ -560,8 +560,13 @@ async function inboxCall(path,data){
   return body;
 }
 chrome.runtime.onMessage.addListener((message,sender,sendResponse)=>{
-  if(!message||!['lh-quick','lh-save'].includes(message.type))return false;
+  if(!message||!['lh-quick','lh-save','lh-batch'].includes(message.type))return false;
   if(!/^https:\/\/www\.goofish\.com\//.test(sender?.url||sender?.tab?.url||''))return false;
+  if(message.type==='lh-batch'){
+    const items=(Array.isArray(message.items)?message.items:[]).slice(0,80).map(i=>({url:i.url,title:i.title,price:i.price,currency:i.currency||'CNY'}));
+    inboxCall('/api/manual/quick-batch',{items}).then(result=>sendResponse({ok:true,result})).catch(error=>sendResponse({ok:false,error:String(error?.message||error)}));
+    return true;
+  }
   const data=message.data||{};
   const payload={url:data.url,title:data.title,description:data.description,price:data.price,currency:data.currency||'CNY',images:data.images||[]};
   inboxCall(message.type==='lh-quick'?'/api/manual/quick':'/api/manual/quick-save',payload)
